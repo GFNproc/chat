@@ -1,0 +1,269 @@
+import socket
+import threading
+import datetime
+import tkinter as tk
+from tkinter import messagebox, scrolledtext
+
+# --- CONFIGURATION RÉSEAU ---
+HOST = "127.0.0.1"
+PORT = 65432
+
+# --- STYLE UI ---
+BG_COLOR = "#1e1e1e"
+FG_COLOR = "#ffffff"
+ACCENT_COLOR = "#4e9cff"
+ENTRY_BG = "#2a2a2a"
+SYSTEM_MSG_COLOR = "#ffcc00"
+PRIVATE_MSG_COLOR = "#ff79c6"
+ERROR_MSG_COLOR = "#ff5555"
+
+FONT_TITLE = ("Segoe UI", 14, "bold")
+FONT_TEXT = ("Segoe UI", 10)
+FONT_MSG = ("Segoe UI", 11)
+
+
+class ChatClientGUI:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Chat Client - Version Finale")
+        self.root.geometry("550x600")
+        self.root.configure(bg=BG_COLOR)
+
+        self.client_socket = None
+
+        # 1. PAGE LOGIN
+        self.frame_login = tk.Frame(root, bg=BG_COLOR)
+        self.frame_login.pack(expand=True)
+
+        tk.Label(
+            self.frame_login,
+            text="Bienvenue",
+            font=("Segoe UI", 18, "bold"),
+            bg=BG_COLOR,
+            fg=ACCENT_COLOR
+        ).pack(pady=10)
+
+        tk.Label(
+            self.frame_login,
+            text="Entrez votre pseudo",
+            font=FONT_TITLE,
+            bg=BG_COLOR,
+            fg=FG_COLOR
+        ).pack(pady=5)
+
+        self.pseudo_entry = tk.Entry(
+            self.frame_login,
+            font=FONT_TEXT,
+            width=25,
+            relief="flat",
+            bg=ENTRY_BG,
+            fg=FG_COLOR,
+            insertbackground=FG_COLOR
+        )
+        self.pseudo_entry.pack(ipady=8, pady=10)
+
+        self.connect_button = tk.Button(
+            self.frame_login,
+            text="Demander l'accès",
+            bg=ACCENT_COLOR,
+            fg="white",
+            activebackground="#6aaaff",
+            relief="flat",
+            font=FONT_TITLE,
+            command=self.connect_to_server
+        )
+        self.connect_button.pack(ipadx=20, ipady=8, pady=10)
+
+        # 2. PAGE CHAT
+        self.frame_chat = tk.Frame(root, bg=BG_COLOR)
+
+        top_bar = tk.Frame(self.frame_chat, bg=BG_COLOR)
+        top_bar.pack(fill="x", padx=10, pady=5)
+
+        tk.Label(top_bar, text="Salon de discussion", bg=BG_COLOR, fg="gray", font=("Segoe UI", 9)).pack(side=tk.LEFT)
+        
+        self.save_btn = tk.Button(
+            top_bar, 
+            text="💾 Sauvegarder", 
+            bg=ENTRY_BG, 
+            fg=FG_COLOR, 
+            relief="flat",
+            font=("Segoe UI", 9),
+            command=self.save_history
+        )
+        self.save_btn.pack(side=tk.RIGHT)
+
+        self.text_area = scrolledtext.ScrolledText(
+            self.frame_chat,
+            width=65,
+            height=22,
+            bg=ENTRY_BG,
+            fg=FG_COLOR,
+            font=FONT_TEXT,
+            relief="flat",
+            state="disabled",
+            insertbackground=FG_COLOR
+        )
+        self.text_area.pack(padx=10, pady=5)
+
+        # Configuration des Tags (Couleurs)
+        self.text_area.tag_config("system", foreground=SYSTEM_MSG_COLOR, font=("Segoe UI", 10, "italic"))
+        self.text_area.tag_config("timestamp", foreground="gray")
+        self.text_area.tag_config("private", foreground=PRIVATE_MSG_COLOR, font=("Segoe UI", 10, "bold"))
+        self.text_area.tag_config("error", foreground=ERROR_MSG_COLOR)
+
+        bottom_bar = tk.Frame(self.frame_chat, bg=BG_COLOR)
+        bottom_bar.pack(fill="x", pady=10)
+
+        self.msg_entry = tk.Entry(
+            bottom_bar,
+            font=FONT_MSG,
+            width=35,
+            relief="flat",
+            bg=ENTRY_BG,
+            fg=FG_COLOR,
+            insertbackground=FG_COLOR
+        )
+        self.msg_entry.pack(side=tk.LEFT, padx=10, ipady=6)
+        
+        tk.Label(bottom_bar, text="MP: /mp @pseudo msg", bg=BG_COLOR, fg="gray", font=("Segoe UI", 8)).pack(side=tk.LEFT, padx=5)
+
+        self.send_button = tk.Button(
+            bottom_bar,
+            text="Envoyer",
+            bg=ACCENT_COLOR,
+            fg="white",
+            activebackground="#6aaaff",
+            relief="flat",
+            font=FONT_TEXT,
+            command=self.send_message
+        )
+        self.send_button.pack(side=tk.LEFT, ipadx=15, ipady=4, padx=5)
+
+        self.disconnect_button = tk.Button(
+            bottom_bar,
+            text="X",
+            bg="#ff5555",
+            fg="white",
+            activebackground="#ff7777",
+            relief="flat",
+            font=FONT_TEXT,
+            command=self.disconnect
+        )
+        self.disconnect_button.pack(side=tk.RIGHT, ipadx=10, ipady=4, padx=10)
+
+        self.msg_entry.bind("<Return>", lambda event: self.send_message())
+
+    # --- CONNEXION (AVEC VERIF DOUBLON) ---
+    def connect_to_server(self):
+        pseudo = self.pseudo_entry.get().strip()
+        if pseudo == "":
+            messagebox.showerror("Erreur", "Le pseudo est requis.")
+            return
+
+        try:
+            self.client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.client_socket.connect((HOST, PORT))
+
+            self.client_socket.sendall(pseudo.encode())
+
+            try:
+                response = self.client_socket.recv(1024).decode()
+                
+                if response == "APPROVE":
+                    self.frame_login.pack_forget()
+                    self.frame_chat.pack()
+                    threading.Thread(target=self.receive_messages, daemon=True).start()
+                
+                # --- NOUVEAU : GESTION DU DOUBLON ---
+                elif response == "PSEUDO_TAKEN":
+                    messagebox.showerror("Erreur", "Ce pseudo est déjà utilisé !\nVeuillez en choisir un autre.")
+                    self.client_socket.close()
+                    self.client_socket = None
+                # ------------------------------------
+
+                elif response == "REFUSE":
+                    messagebox.showwarning("Accès refusé", "L'administrateur a rejeté la connexion.")
+                    self.client_socket.close()
+                    self.client_socket = None
+                else:
+                    messagebox.showerror("Erreur", f"Réponse inconnue : {response}")
+                    self.client_socket.close()
+
+            except Exception as e:
+                 messagebox.showerror("Erreur", f"Erreur validation : {e}")
+
+        except Exception as e:
+            messagebox.showerror("Erreur", f"Impossible de joindre le serveur : {e}")
+
+    # --- RECEPTION MESSAGES ---
+    def receive_messages(self):
+        while True:
+            try:
+                message = self.client_socket.recv(1024).decode()
+                if not message:
+                    break
+                
+                heure = datetime.datetime.now().strftime("[%H:%M] ")
+                self.text_area.config(state="normal")
+
+                if message.startswith("---"):
+                    self.text_area.insert(tk.END, heure, "timestamp")
+                    self.text_area.insert(tk.END, message + "\n", "system")
+                elif "[MP" in message:
+                    self.text_area.insert(tk.END, heure, "timestamp")
+                    self.text_area.insert(tk.END, message + "\n", "private")
+                elif "[ERREUR]" in message:
+                    self.text_area.insert(tk.END, heure, "timestamp")
+                    self.text_area.insert(tk.END, message + "\n", "error")
+                else:
+                    self.text_area.insert(tk.END, heure, "timestamp")
+                    self.text_area.insert(tk.END, message + "\n")
+
+                self.text_area.config(state="disabled")
+                self.text_area.see(tk.END)
+
+            except:
+                break
+        self.disconnect()
+
+    # --- ENVOI ---
+    def send_message(self):
+        msg = self.msg_entry.get().strip()
+        if msg == "":
+            return
+        try:
+            self.client_socket.sendall(msg.encode())
+        except:
+            messagebox.showerror("Erreur", "Connexion perdue.")
+            self.disconnect()
+        self.msg_entry.delete(0, tk.END)
+
+    # --- SAUVEGARDE ---
+    def save_history(self):
+        try:
+            content = self.text_area.get("1.0", tk.END)
+            filename = f"chat_log_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.txt"
+            with open(filename, "w", encoding="utf-8") as f:
+                f.write(content)
+            messagebox.showinfo("Succès", f"Sauvegardé sous :\n{filename}")
+        except Exception as e:
+            messagebox.showerror("Erreur", f"Échec sauvegarde : {e}")
+
+    # --- DECONNEXION ---
+    def disconnect(self):
+        try:
+            if self.client_socket:
+                self.client_socket.sendall("/quit".encode())
+                self.client_socket.close()
+                self.client_socket = None
+        except:
+            pass
+        self.frame_chat.pack_forget()
+        self.frame_login.pack(expand=True)
+        self.pseudo_entry.delete(0, tk.END)
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ChatClientGUI(root)
+    root.mainloop()
